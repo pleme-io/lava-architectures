@@ -34,15 +34,18 @@
     (:labels :type (:list-of :string) :required #t
       :fields (:color :string))
     (:moves :type (:list-of :string) :default ())
+    (:vars :type (:list-of :string) :default ()
+      :fields (:name :string :value :string))
     (:repo-count :type :string :default "0"))
   :outputs ((:repo-count :type :string))
-  :leaf (:key :slug :each (:repos :moves)))
+  :leaf (:key :slug :each (:repos :moves :vars)))
 
 (deflava-architecture github-org-repos
   :inputs ((:owner "pleme-io")
     (:repos ())
     (:labels ())
     (:moves ())
+    (:vars ())
     (:repo_count "0"))
 
   :resources (
@@ -144,6 +147,13 @@
     ;; `renamed_from` into one record per address the row actually emits
     ;; (`move_from`, `move_to`, both full addresses), and each becomes a
     ;; terraform moved block: the provider renames the repository in place.
+    (for-each ((i var) (enumerate vars))
+      (github-actions-variable
+        "{var_slug}_var_{var_name}"
+        :repository (ref github-repository "{var_slug}" name)
+        :variable_name "{var_name}"
+        :value "{var_value}"))
+
     (for-each ((i move) (enumerate moves))
       (moved "{move_from}" "{move_to}")))
 

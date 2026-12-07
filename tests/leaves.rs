@@ -77,7 +77,10 @@ fn github_org_repos_declares_its_leaf_key() {
     let key = leaf_key_in_source(&arch(), "github-org-repos").unwrap();
     let key = key.expect("github-org-repos carries a :leaf clause");
     assert_eq!(key.key, "slug");
-    assert_eq!(key.each, vec!["repos".to_string(), "moves".to_string()]);
+    assert_eq!(
+        key.each,
+        vec!["repos".to_string(), "moves".to_string(), "vars".to_string()]
+    );
 }
 
 #[test]
@@ -126,7 +129,7 @@ fn a_key_that_disagrees_with_the_architecture_is_refused() {
 
 #[test]
 fn an_architecture_without_a_leaf_clause_is_refused() {
-    let src = arch().replace(":leaf (:key :slug :each (:repos :moves))", "");
+    let src = arch().replace(":leaf (:key :slug :each (:repos :moves :vars))", "");
     let r = derive(&decl(), &src, &records(), &names()).unwrap_err();
     assert!(r.reason.contains("no :leaf clause"), "{}", r.reason);
 }
