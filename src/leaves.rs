@@ -29,7 +29,7 @@ pub struct Source {
 pub struct SecretVariables {
     pub collection: String,
     pub field: String,
-    pub secret: String,
+    pub secret_name: String,
 }
 
 #[derive(Debug, Clone, Deserialize, PartialEq)]
@@ -463,7 +463,7 @@ pub fn secret_variables(d: &Declaration, leaf: &Leaf) -> Result<Vec<Value>, Stri
         }
         out.push(serde_json::json!({
             "name": name,
-            "valueFrom": {"secretKeyRef": {"name": sv.secret, "key": name}},
+            "valueFrom": {"secretKeyRef": {"name": sv.secret_name, "key": name}},
         }));
     }
     Ok(out)

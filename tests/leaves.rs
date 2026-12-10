@@ -266,7 +266,7 @@ fn with_secret() -> Map<String, Value> {
 fn secret_decl() -> Declaration {
     let mut d = declaration(true);
     d["secret_variables"] =
-        json!({"collection": "secrets", "field": "variable", "secret": "actions-secrets"});
+        json!({"collection": "secrets", "field": "variable", "secret_name": "actions-secrets"});
     serde_json::from_value(d).unwrap()
 }
 
