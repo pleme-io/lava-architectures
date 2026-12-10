@@ -36,9 +36,11 @@
     (:moves :type (:list-of :string) :default ())
     (:vars :type (:list-of :string) :default ()
       :fields (:name :string :value :string))
+    (:secrets :type (:list-of :string) :default ()
+      :fields (:name :string :variable :string))
     (:repo-count :type :string :default "0"))
   :outputs ((:repo-count :type :string))
-  :leaf (:key :slug :each (:repos :moves :vars)))
+  :leaf (:key :slug :each (:repos :moves :vars :secrets)))
 
 (deflava-architecture github-org-repos
   :inputs ((:owner "pleme-io")
@@ -46,6 +48,7 @@
     (:labels ())
     (:moves ())
     (:vars ())
+    (:secrets ())
     (:repo_count "0"))
 
   :resources (
@@ -153,6 +156,13 @@
         :repository (ref github-repository "{var_slug}" name)
         :variable_name "{var_name}"
         :value "{var_value}"))
+
+    (for-each ((i secret) (enumerate secrets))
+      (github-actions-secret
+        "{secret_slug}_secret_{secret_name}"
+        :repository (ref github-repository "{secret_slug}" name)
+        :secret_name "{secret_name}"
+        :plaintext_value "${var.{secret_variable}}"))
 
     (for-each ((i move) (enumerate moves))
       (moved "{move_from}" "{move_to}")))

@@ -26,6 +26,14 @@ pub struct Source {
 
 #[derive(Debug, Clone, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
+pub struct SecretVariables {
+    pub collection: String,
+    pub field: String,
+    pub secret: String,
+}
+
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
 pub struct Declaration {
     pub leaves: String,
     #[serde(default = "on")]
@@ -45,6 +53,8 @@ pub struct Declaration {
     pub catalog: Map<String, Value>,
     #[serde(default)]
     pub migrate_from: Option<String>,
+    #[serde(default)]
+    pub secret_variables: Option<SecretVariables>,
 }
 
 fn on() -> bool {
@@ -383,6 +393,10 @@ pub fn manifests(
         spec.insert("templateName".into(), Value::String(d.architecture.clone()));
         spec.insert("dialect".into(), Value::String("lava".into()));
         spec.insert("variables".into(), Value::Object(leaf.variables.clone()));
+        let secrets = secret_variables(d, leaf)?;
+        if !secrets.is_empty() {
+            spec.insert("secretVariables".into(), Value::Array(secrets));
+        }
         let doc = serde_json::json!({
             "apiVersion": "pangea.pleme.io/v1alpha1",
             "kind": "InfrastructureTemplate",
@@ -404,6 +418,53 @@ pub fn manifests(
             dir.join("leaves").join(format!("{}.yaml", leaf.name)),
             yaml(&doc)?,
         );
+    }
+    Ok(out)
+}
+
+pub fn secret_variables(d: &Declaration, leaf: &Leaf) -> Result<Vec<Value>, String> {
+    let Some(sv) = &d.secret_variables else {
+        return match leaf.variables.get("secrets").and_then(Value::as_array) {
+            Some(r) if !r.is_empty() => Err(format!(
+                "leaf {} carries secrets rows but the declaration names no secret_variables, so no value could reach them",
+                leaf.name
+            )),
+            _ => Ok(Vec::new()),
+        };
+    };
+    let Some(rows) = leaf.variables.get(&sv.collection).and_then(Value::as_array) else {
+        return Ok(Vec::new());
+    };
+    let mut seen = BTreeSet::new();
+    let mut out = Vec::with_capacity(rows.len());
+    for (i, row) in rows.iter().enumerate() {
+        let name = row.get(&sv.field).and_then(Value::as_str).ok_or_else(|| {
+            format!(
+                "leaf {}: {}[{i}] has no string {:?}",
+                leaf.name, sv.collection, sv.field
+            )
+        })?;
+        if name.is_empty()
+            || !name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_')
+            || name.starts_with(|c: char| c.is_ascii_digit())
+        {
+            return Err(format!(
+                "leaf {}: secret variable {name:?} is not an identifier (letters, digits, '_', not leading with a digit)",
+                leaf.name
+            ));
+        }
+        if !seen.insert(name.to_string()) {
+            return Err(format!(
+                "leaf {}: secret variable {name:?} is declared twice",
+                leaf.name
+            ));
+        }
+        out.push(serde_json::json!({
+            "name": name,
+            "valueFrom": {"secretKeyRef": {"name": sv.secret, "key": name}},
+        }));
     }
     Ok(out)
 }

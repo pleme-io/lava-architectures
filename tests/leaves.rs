@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use lava_architectures::leaves::{
-    Declaration, derive, parse_declarations, render_workspace, tree_drift, union_gate,
+    Declaration, derive, leaf_inputs, manifests, parse_declarations, render_workspace, tree_drift, union_gate,
 };
 use lava_architectures::{ARCHITECTURE_DIR, bundled_source};
 use lava_eval::leaf_key_in_source;
@@ -79,7 +79,12 @@ fn github_org_repos_declares_its_leaf_key() {
     assert_eq!(key.key, "slug");
     assert_eq!(
         key.each,
-        vec!["repos".to_string(), "moves".to_string(), "vars".to_string()]
+        vec![
+            "repos".to_string(),
+            "moves".to_string(),
+            "vars".to_string(),
+            "secrets".to_string()
+        ]
     );
 }
 
@@ -129,7 +134,7 @@ fn a_key_that_disagrees_with_the_architecture_is_refused() {
 
 #[test]
 fn an_architecture_without_a_leaf_clause_is_refused() {
-    let src = arch().replace(":leaf (:key :slug :each (:repos :moves :vars))", "");
+    let src = arch().replace(":leaf (:key :slug :each (:repos :moves :vars :secrets))", "");
     let r = derive(&decl(), &src, &records(), &names()).unwrap_err();
     assert!(r.reason.contains("no :leaf clause"), "{}", r.reason);
 }
@@ -227,4 +232,80 @@ fn a_disabled_set_renders_no_leaves() {
     assert!(out.files.is_empty());
     assert_eq!(out.sets, vec![("org-repos".to_string(), 0)]);
     std::fs::remove_dir_all(&ws).unwrap();
+}
+
+#[test]
+fn a_secret_row_renders_a_variable_reference_and_never_a_value() {
+    let mut r = records();
+    r.insert(
+        "secrets".into(),
+        json!([{"slug": "alpha", "name": "DEPLOY_KEY", "variable": "alpha_DEPLOY_KEY"}]),
+    );
+    let set = derive(&decl(), &arch(), &r, &names()).unwrap();
+    let alpha = set.leaves.iter().find(|l| l.key == "alpha").unwrap();
+    let out = lava_architectures::leaves::render(&arch(), &leaf_inputs(&set, alpha)).unwrap();
+    let s = &out["resource"]["github_actions_secret"]["alpha_secret_DEPLOY_KEY"];
+    assert_eq!(s["secret_name"], json!("DEPLOY_KEY"));
+    assert_eq!(s["plaintext_value"], json!("${var.alpha_DEPLOY_KEY}"));
+    assert_eq!(s["repository"], json!("${github_repository.alpha.name}"));
+    let beta = set.leaves.iter().find(|l| l.key == "beta_two").unwrap();
+    let none = lava_architectures::leaves::render(&arch(), &leaf_inputs(&set, beta)).unwrap();
+    assert!(none["resource"].get("github_actions_secret").is_none());
+    assert_eq!(union_gate(&set, &arch(), &r).unwrap(), 3);
+}
+
+fn with_secret() -> Map<String, Value> {
+    let mut r = records();
+    r.insert(
+        "secrets".into(),
+        json!([{"slug": "alpha", "name": "DEPLOY_KEY", "variable": "alpha_DEPLOY_KEY"}]),
+    );
+    r
+}
+
+fn secret_decl() -> Declaration {
+    let mut d = declaration(true);
+    d["secret_variables"] =
+        json!({"collection": "secrets", "field": "variable", "secret": "actions-secrets"});
+    serde_json::from_value(d).unwrap()
+}
+
+#[test]
+fn a_leaf_with_a_secret_row_reads_its_value_from_the_named_secret_key() {
+    let set = derive(&secret_decl(), &arch(), &with_secret(), &names()).unwrap();
+    let files = manifests(&set, &arch()).unwrap();
+    let alpha: Value = serde_norway::from_str(
+        &files[&PathBuf::from("org-repos/leaves/org-repos-alpha.yaml")],
+    )
+    .unwrap();
+    assert_eq!(
+        alpha["spec"]["secretVariables"],
+        json!([{"name": "alpha_DEPLOY_KEY", "valueFrom": {"secretKeyRef": {"name": "actions-secrets", "key": "alpha_DEPLOY_KEY"}}}])
+    );
+    let beta: Value = serde_norway::from_str(
+        &files[&PathBuf::from("org-repos/leaves/org-repos-beta-two.yaml")],
+    )
+    .unwrap();
+    assert!(beta["spec"].get("secretVariables").is_none());
+    let text = files.values().cloned().collect::<String>();
+    assert!(text.contains("alpha_DEPLOY_KEY"));
+}
+
+#[test]
+fn a_secret_row_with_no_secret_source_is_refused() {
+    let set = derive(&decl(), &arch(), &with_secret(), &names()).unwrap();
+    let err = manifests(&set, &arch()).unwrap_err();
+    assert!(err.contains("names no secret_variables"), "{err}");
+}
+
+#[test]
+fn a_secret_variable_that_is_not_an_identifier_is_refused() {
+    let mut r = records();
+    r.insert(
+        "secrets".into(),
+        json!([{"slug": "alpha", "name": "K", "variable": "a-b"}]),
+    );
+    let set = derive(&secret_decl(), &arch(), &r, &names()).unwrap();
+    let err = manifests(&set, &arch()).unwrap_err();
+    assert!(err.contains("not an identifier"), "{err}");
 }
